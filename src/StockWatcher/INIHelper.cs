@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -74,7 +74,7 @@ namespace StockWatcher
         private static void WriteDictionaryToINIFile(string filePath, Dictionary<string, string> dict)
         {
             var content = (from a in dict
-                           select $"{a.Key}={a.Value}").ToList();
+                           select a.Key + "=" + a.Value).ToList();
             File.WriteAllLines(filePath, content);
         }
     }

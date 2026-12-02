@@ -1,106 +1,276 @@
-﻿using System;
-using System.Diagnostics;
-using System.IO;
+using System;
+using System.Drawing;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace StockWatcher
 {
+    /// <summary>
+    /// StockWatcher v1.5 - Win11 适配版（系统托盘 + 桌面悬浮窗/任务栏贴靠）
+    /// 托盘图标悬停提示实时显示行情；悬浮窗可贴靠任务栏、可边缘拖拽伸缩；
+    /// 贴靠模式下窗口背景自动同步任务栏当前区域底色。
+    /// 无需管理员权限，无需 COM 注册。
+    /// 命令行参数：dock=启动即贴靠任务栏，float=启动即桌面悬浮。
+    /// </summary>
     public class Program
     {
+        private static Mutex _mutex;
+        private static NotifyIcon _trayIcon;
+        private static Icon _trayIconImage;
+        private static frmFloat _floatForm;
+        private static ToolStripMenuItem _miAutoStart;
+        private static ToolStripMenuItem _miDock;
+        private static bool _openSettingOnStart = false;
+
+        private const string RUN_KEY_PATH = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string RUN_VALUE_NAME = "StockWatcher";
+        private const string APP_VERSION = "1.2";
+
         [STAThread]
         public static void Main(string[] args)
         {
-            Console.WriteLine($"Windows 任务栏工具");
-            Console.WriteLine($"Email：admin@mruo.com");
-            Console.WriteLine();
-
-            var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-            var principal = new System.Security.Principal.WindowsPrincipal(identity);
-            //判断当前登录用户是否为管理员
-            if (!principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+            bool createdNew = false;
+            _mutex = new Mutex(true, "StockWatcher_Tray_Singleton_v" + APP_VERSION, out createdNew);
+            if (!createdNew)
             {
-                Console.WriteLine($"您需要使用管理员权限执行此程序，否则无法安装或卸载！");
+                MessageBox.Show("StockWatcher 已经在运行中。\r\n请查看屏幕右下角系统托盘中的股票图标。",
+                    "StockWatcher", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            var appPath = AppDomain.CurrentDomain.BaseDirectory;
-            var appName = Process.GetCurrentProcess().ProcessName;
-            var appFullPath = Path.Combine(appPath, appName + ".exe");
-            var regasm64App = Path.Combine(appPath, "RegAsm64.exe");
-            var regasmApp = Path.Combine(appPath, "RegAsm.exe");
-            if (args.Length != 1 || (args[0] != "i" && args[0] != "u"))
+
+            // 命令行参数可覆盖显示模式
+            if (args != null && args.Length > 0)
             {
-                Console.WriteLine(
-                    $"使用方法：\r\n" +
-                    $"    {appName}.exe i\t安装组件\r\n" +
-                    $"    {appName}.exe u\t卸载组件\r\n"
-                );
-                return;
-            }
-            var regasmPath = "";
-            if (Environment.Is64BitOperatingSystem)
-            {
-                if (File.Exists(regasm64App))
+                if (string.Equals(args[0], "dock", StringComparison.OrdinalIgnoreCase))
                 {
-                    File.Delete(regasm64App);
+                    StockConfig.DisplayMode = "DOCK";
                 }
-                File.WriteAllBytes(regasm64App, Properties.Resources.RegAsm64);
-                regasmPath = regasm64App;
-            }
-            else
-            {
-                if (File.Exists(regasmApp))
+                else if (string.Equals(args[0], "float", StringComparison.OrdinalIgnoreCase))
                 {
-                    File.Delete(regasmApp);
+                    StockConfig.DisplayMode = "FLOAT";
                 }
-                File.WriteAllBytes(regasmApp, Properties.Resources.RegAsm);
-                regasmPath = regasmApp;
+                else if (string.Equals(args[0], "setting", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 启动后直接打开设置窗口
+                    _openSettingOnStart = true;
+                }
             }
-            if (args[0] == "i")
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            _floatForm = new frmFloat();
+            _floatForm.StockControl.StockUpdated += new Action<StockModel>(StockControl_StockUpdated);
+            _trayIcon = CreateTrayIcon();
+
+            Util.Log("StockWatcher v" + APP_VERSION + " 托盘版启动，系统：" + Environment.OSVersion.VersionString);
+
+            _floatForm.Show();
+
+            if (_openSettingOnStart)
             {
-                RegisterSelf(regasmPath, appFullPath);
+                ShowSettingWindow();
             }
-            else if (args[0] == "u")
+
+            Application.ApplicationExit += new EventHandler(Application_ApplicationExit);
+            Application.Run();
+        }
+
+        /// <summary>
+        /// 打开设置窗口（托盘菜单/命令行 setting 共用）。
+        /// </summary>
+        private static void ShowSettingWindow()
+        {
+            if (_floatForm != null && _floatForm.StockControl != null)
             {
-                UnRegisterSelf(regasmPath, appFullPath);
+                frmSetting form = new frmSetting(_floatForm.StockControl);
+                form.ShowDialog();
             }
         }
 
-        private static void RegisterSelf(string regasmPath, string appPath)
-        {
-            StartProcess($"\"{regasmPath}\" /silent /nologo /codebase \"{appPath}\"", $"del \"{regasmPath}\"");
-        }
-
-        private static void UnRegisterSelf(string regasmPath, string appPath)
-        {
-            StartProcess($"\"{regasmPath}\" /silent /nologo /u \"{appPath}\"", $"del \"{regasmPath}\"", "taskkill /im explorer.exe /f", "explorer.exe");
-        }
-
-        private static void StartProcess(params string[] cmds)
+        private static void Application_ApplicationExit(object sender, EventArgs e)
         {
             try
             {
-                var process = Process.Start(new ProcessStartInfo()
+                if (_floatForm != null && !_floatForm.DockMode)
                 {
-                    CreateNoWindow = true,
-                    FileName = "cmd.exe",
-                    Arguments = "/q",
-                    UseShellExecute = false,
-                    RedirectStandardError = true,
-                    RedirectStandardInput = true,
-                    RedirectStandardOutput = true,
-                });
-                foreach (var cmd in cmds)
-                {
-                    process.StandardInput.WriteLine(cmd);
+                    _floatForm.SaveWindowPosition();
                 }
-                process.StandardInput.WriteLine("exit");
-                var response = process.StandardOutput.ReadToEnd();
-                process.Close();
-                Console.WriteLine(response);
+            }
+            catch { }
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = false;
+                _trayIcon.Dispose();
+                _trayIcon = null;
+            }
+            if (_trayIconImage != null && !object.ReferenceEquals(_trayIconImage, SystemIcons.Application))
+            {
+                _trayIconImage.Dispose();
+                _trayIconImage = null;
+            }
+            if (_mutex != null)
+            {
+                _mutex.ReleaseMutex();
+                _mutex.Dispose();
+                _mutex = null;
+            }
+            Util.Log("StockWatcher 退出。");
+        }
+
+        private static void StockControl_StockUpdated(StockModel model)
+        {
+            if (_trayIcon == null)
+            {
+                return;
+            }
+            if (model == null)
+            {
+                _trayIcon.Text = "StockWatcher 股票看盘 v" + APP_VERSION;
+                return;
+            }
+            // 托盘图标悬停提示实时行情
+            string tip = model.Name + " " + model.CurrentPrice.ToString("F2") + " " + (model.PricePercent + "%");
+            if (tip.Length > 60)
+            {
+                tip = tip.Substring(0, 60);
+            }
+            _trayIcon.Text = tip;
+        }
+
+        private static NotifyIcon CreateTrayIcon()
+        {
+            _trayIconImage = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            if (_trayIconImage == null)
+            {
+                _trayIconImage = SystemIcons.Application;
+            }
+
+            ContextMenuStrip menu = new ContextMenuStrip();
+            ToolStripMenuItem miToggle = new ToolStripMenuItem("显示/隐藏悬浮窗");
+            miToggle.Click += new EventHandler(MiToggle_Click);
+            ToolStripMenuItem miSetting = new ToolStripMenuItem("设置");
+            miSetting.Click += new EventHandler(MiSetting_Click);
+            _miDock = new ToolStripMenuItem("贴靠任务栏");
+            _miDock.Checked = _floatForm.DockMode;
+            _miDock.Click += new EventHandler(MiDock_Click);
+            _miAutoStart = new ToolStripMenuItem("开机自启");
+            _miAutoStart.Checked = IsAutoStart();
+            _miAutoStart.Click += new EventHandler(MiAutoStart_Click);
+            ToolStripMenuItem miExit = new ToolStripMenuItem("退出");
+            miExit.Click += new EventHandler(MiExit_Click);
+
+            menu.Items.Add(miToggle);
+            menu.Items.Add(miSetting);
+            menu.Items.Add(_miDock);
+            menu.Items.Add(_miAutoStart);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(miExit);
+            menu.Opening += new System.ComponentModel.CancelEventHandler(Menu_Opening);
+
+            NotifyIcon trayIcon = new NotifyIcon();
+            trayIcon.Icon = _trayIconImage;
+            trayIcon.Text = "StockWatcher 股票看盘 v" + APP_VERSION;
+            trayIcon.Visible = true;
+            trayIcon.ContextMenuStrip = menu;
+            trayIcon.DoubleClick += new EventHandler(MiToggle_Click);
+            return trayIcon;
+        }
+
+        private static void Menu_Opening(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (_miAutoStart != null)
+            {
+                _miAutoStart.Checked = IsAutoStart();
+            }
+            if (_miDock != null && _floatForm != null)
+            {
+                _miDock.Checked = _floatForm.DockMode;
+            }
+        }
+
+        private static void ToggleFloat()
+        {
+            if (_floatForm == null)
+            {
+                return;
+            }
+            if (_floatForm.Visible)
+            {
+                _floatForm.Hide();
+            }
+            else
+            {
+                _floatForm.Show();
+            }
+        }
+
+        private static void MiToggle_Click(object sender, EventArgs e)
+        {
+            ToggleFloat();
+        }
+
+        private static void MiDock_Click(object sender, EventArgs e)
+        {
+            if (_floatForm != null)
+            {
+                _floatForm.SetDockMode(!_floatForm.DockMode);
+            }
+        }
+
+        private static void MiSetting_Click(object sender, EventArgs e)
+        {
+            ShowSettingWindow();
+        }
+
+        private static void MiAutoStart_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RUN_KEY_PATH, true))
+                {
+                    if (key == null)
+                    {
+                        Util.Error("无法打开注册表项：" + RUN_KEY_PATH);
+                        return;
+                    }
+                    bool exists = key.GetValue(RUN_VALUE_NAME) != null;
+                    if (exists)
+                    {
+                        key.DeleteValue(RUN_VALUE_NAME, false);
+                    }
+                    else
+                    {
+                        key.SetValue(RUN_VALUE_NAME, Application.ExecutablePath);
+                    }
+                }
             }
             catch (Exception ex)
             {
-                Console.WriteLine(ex);
+                Util.Error("设置开机自启失败：" + ex.Message);
             }
+        }
+
+        private static void MiExit_Click(object sender, EventArgs e)
+        {
+            Application.Exit();
+        }
+
+        private static bool IsAutoStart()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RUN_KEY_PATH, false))
+                {
+                    if (key != null)
+                    {
+                        return key.GetValue(RUN_VALUE_NAME) != null;
+                    }
+                }
+            }
+            catch { }
+            return false;
         }
     }
 }

@@ -1,9 +1,8 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace StockWatcher
 {
@@ -23,6 +22,9 @@ namespace StockWatcher
             INI_PROPERTY_STOCK_LIST + "=" + CODE_SH_STOCK + "," + CODE_SZ_STOCK;
         private const string INI_PROPERTY_STOCK_LIST = "STOCK_LIST";
         private const string INI_PROPERTY_REFRESH_INTERVAL = "REFRESH_INTERVAL";
+        private const string INI_PROPERTY_WINDOW_X = "WINDOW_X";
+        private const string INI_PROPERTY_WINDOW_Y = "WINDOW_Y";
+        private const string INI_PROPERTY_DISPLAY_MODE = "DISPLAY_MODE";
 
         static StockConfig()
         {
@@ -37,7 +39,7 @@ namespace StockWatcher
                 Directory.CreateDirectory(logDir);
             }
             CONFIG_PATH = Path.Combine(configDir, "stock_watcher_config.ini");
-            LOG_PATH = Path.Combine(logDir, $"{DateTime.Now.ToString("yyyy-MM-dd")}.log");
+            LOG_PATH = Path.Combine(logDir, DateTime.Now.ToString("yyyy-MM-dd") + ".log");
             LoadSetting();
         }
 
@@ -52,7 +54,7 @@ namespace StockWatcher
         public static void LoadSetting()
         {
             CheckSettingFile();
-            var stockListStr = INIHelper.Read(CONFIG_PATH, INI_PROPERTY_STOCK_LIST, $"{CODE_SH_STOCK},{CODE_SZ_STOCK}");
+            var stockListStr = INIHelper.Read(CONFIG_PATH, INI_PROPERTY_STOCK_LIST, CODE_SH_STOCK + "," + CODE_SZ_STOCK);
             if (_StockList == null)
             {
                 _StockList = new List<string>();
@@ -64,11 +66,54 @@ namespace StockWatcher
                                     select a.Trim());
             }
             var refreshIntervalStr = INIHelper.Read(CONFIG_PATH, INI_PROPERTY_REFRESH_INTERVAL, DEFAULT_REFRESH_INTERVAL);
-            if (!int.TryParse(refreshIntervalStr, out var _refreshInterval))
+            int refreshInterval = 3;
+            if (!int.TryParse(refreshIntervalStr, out refreshInterval))
             {
                 INIHelper.Write(CONFIG_PATH, INI_PROPERTY_REFRESH_INTERVAL, DEFAULT_REFRESH_INTERVAL);
             }
-            _RefreshInterval = _refreshInterval;
+            _RefreshInterval = refreshInterval;
+        }
+
+        /// <summary>
+        /// 读取悬浮窗上次保存的位置；未保存过时返回 (-100000, -100000)。
+        /// </summary>
+        public static Point LoadWindowPosition()
+        {
+            Point p = new Point(-100000, -100000);
+            string xStr = INIHelper.Read(CONFIG_PATH, INI_PROPERTY_WINDOW_X, "");
+            string yStr = INIHelper.Read(CONFIG_PATH, INI_PROPERTY_WINDOW_Y, "");
+            int x, y;
+            if (int.TryParse(xStr, out x) && int.TryParse(yStr, out y))
+            {
+                p = new Point(x, y);
+            }
+            return p;
+        }
+
+        public static void SaveWindowPosition(Point p)
+        {
+            INIHelper.Write(CONFIG_PATH, INI_PROPERTY_WINDOW_X, "" + p.X);
+            INIHelper.Write(CONFIG_PATH, INI_PROPERTY_WINDOW_Y, "" + p.Y);
+        }
+
+        /// <summary>
+        /// 显示模式：FLOAT=桌面悬浮，DOCK=贴靠任务栏。
+        /// </summary>
+        public static string DisplayMode
+        {
+            get
+            {
+                string mode = INIHelper.Read(CONFIG_PATH, INI_PROPERTY_DISPLAY_MODE, "DOCK");
+                if (string.IsNullOrEmpty(mode))
+                {
+                    mode = "DOCK";
+                }
+                return mode.ToUpper();
+            }
+            set
+            {
+                INIHelper.Write(CONFIG_PATH, INI_PROPERTY_DISPLAY_MODE, (value ?? "DOCK").ToUpper());
+            }
         }
 
         private static List<string> _StockList = null;
@@ -91,7 +136,7 @@ namespace StockWatcher
                 var codeList = string.Join(",", _StockList.Where(p => !string.IsNullOrEmpty(p)).Distinct().ToArray());
                 if (string.IsNullOrEmpty(codeList))
                 {
-                    codeList = $"{CODE_SH_STOCK},{CODE_SZ_STOCK}";
+                    codeList = CODE_SH_STOCK + "," + CODE_SZ_STOCK;
                 }
                 INIHelper.Write(CONFIG_PATH, INI_PROPERTY_STOCK_LIST, codeList);
             }
@@ -126,7 +171,7 @@ namespace StockWatcher
                 {
                     _RefreshInterval = value;
                 }
-                INIHelper.Write(CONFIG_PATH, INI_PROPERTY_REFRESH_INTERVAL, $"{_RefreshInterval}");
+                INIHelper.Write(CONFIG_PATH, INI_PROPERTY_REFRESH_INTERVAL, "" + _RefreshInterval);
             }
         }
     }

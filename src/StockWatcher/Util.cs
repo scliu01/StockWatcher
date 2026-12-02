@@ -1,9 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
 using System.IO;
-using System.Linq;
 using System.Text;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using NPinyin;
 
@@ -32,7 +29,7 @@ namespace StockWatcher
         }
 
         public static string Input(string message, string title = "请输入")
-        { 
+        {
             return Microsoft.VisualBasic.Interaction.InputBox(message, title);
         }
 
@@ -40,7 +37,7 @@ namespace StockWatcher
         {
             lock (lockObj)
             {
-                var msg = $"[{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.ffff")}] [INF] {description}\r\n";
+                var msg = "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.ffff") + "] [INF] " + description + "\r\n";
                 File.AppendAllText(StockConfig.LOG_PATH, msg);
             }
         }
@@ -49,7 +46,9 @@ namespace StockWatcher
         {
             lock (lockObj)
             {
-                var msg = $"[{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.ffff")}] [ERR] {description}\r\n--------------------------------->\r\n{exception}\r\n<---------------------------------\r\n";
+                var msg = "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.ffff") + "] [ERR] " + description +
+                          "\r\n--------------------------------->\r\n" + exception +
+                          "\r\n<---------------------------------\r\n";
                 File.AppendAllText(StockConfig.LOG_PATH, msg);
             }
         }
@@ -91,15 +90,15 @@ namespace StockWatcher
             }
             else if (code.StartsWith("60") || code.StartsWith("900"))
             {
-                code = $"sh{code}";
+                code = "sh" + code;
             }
             else if (code.StartsWith("000") || code.StartsWith("002") || code.StartsWith("300") || code.StartsWith("200"))
             {
-                code = $"sz{code}";
+                code = "sz" + code;
             }
             return code;
         }
-        
+
         /// <summary>
         /// 获取中文拼音的首字母
         /// </summary>
@@ -108,7 +107,7 @@ namespace StockWatcher
         public static string GetPinyinInitials(string str)
         {
             if (string.IsNullOrEmpty(str)) return string.Empty;
-    
+
             StringBuilder result = new StringBuilder();
             foreach (char c in str)
             {

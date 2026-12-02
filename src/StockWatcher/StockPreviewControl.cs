@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Net.Http;
 using System.Threading.Tasks;
@@ -12,30 +12,24 @@ namespace StockWatcher
         private static int currentIndex = -1;
         private static int maxIndex = -1;
         private int errorCount = 0;
-        public StockPreviewControl(CSDeskBand.CSDeskBandWin w)
+        private bool _lightBackground = false;
+        private StockColor _currentStockColor = StockColor.Disabled;
+        private StockModel _currentModel = null;
+        private string _statusText = "正在加载行情";
+
+        /// <summary>
+        /// 每次成功刷新行情后触发（model 为 null 表示当前无监视对象）。
+        /// </summary>
+        public event Action<StockModel> StockUpdated;
+
+        public StockPreviewControl()
         {
             CheckForIllegalCrossThreadCalls = false;
 
             InitializeComponent();
+            LayoutGrid();
 
-            this.ContextMenu = new ContextMenu(new MenuItem[]
-            {
-//                new MenuItem("联系作者", new EventHandler((s, e) =>
-//                {
-//                    Util.Info($@"
-
-// System.Windows.Forms.Application.ExecutablePath:{System.Windows.Forms.Application.ExecutablePath}
-//System.Windows.Forms.Application.StartupPath:{System.Windows.Forms.Application.StartupPath}
-//System.AppDomain.CurrentDomain.BaseDirectory:{System.AppDomain.CurrentDomain.BaseDirectory}");
-//                })),
-                new MenuItem("设置", new EventHandler((s, e) =>
-                {
-                    new frmSetting(this).ShowDialog();
-                })),
-            });
             ResetTimer();
-
-            w.ShowDW(true);
         }
 
         public void ResetTimer()
@@ -57,32 +51,210 @@ namespace StockWatcher
             timer.Start();
         }
 
+        /// <summary>
+        /// 立即刷新一次行情（不等待定时器）。
+        /// </summary>
+        public void RefreshNow()
+        {
+            Timer_Tick(null, EventArgs.Empty);
+        }
+
+        /// <summary>
+        /// 贴靠模式：控件自身背景改为透明键色（窗口本体透明，真实任务栏透出）。
+        /// </summary>
+        public void SetTransparent(bool transparent)
+        {
+            BackColor = transparent ? frmFloat.TRANSPARENT_KEY : Color.Black;
+        }
+
+        /// <summary>
+        /// 设置文字衬底色：贴靠模式下同步任务栏当前底色，
+        /// 衬底仅紧贴文字，颜色与任务栏一致从而视觉隐形（等效纯透明），
+        /// 同时保证文字抗锯齿清晰无毛边。
+        /// </summary>
+        public void SetTextBackground(Color bg)
+        {
+            // 等值短路：避免每轮采样都触发重绘（闪烁来源之一）
+            if (lblName.BackColor.ToArgb() == bg.ToArgb())
+            {
+                return;
+            }
+            lblName.BackColor = bg;
+            lblPrice.BackColor = bg;
+            lblPct.BackColor = bg;
+            lblAmt.BackColor = bg;
+            lblStatus.BackColor = bg;
+        }
+
+        /// <summary>
+        /// 按背景亮度切换文字配色（深底白字/浅底深字）。
+        /// </summary>
+        public void SetTextTheme(bool light)
+        {
+            if (_lightBackground == light)
+            {
+                return;
+            }
+            _lightBackground = light;
+            Color fc = GetForeColor(_currentStockColor);
+            lblName.ForeColor = fc;
+            lblPrice.ForeColor = fc;
+            lblPct.ForeColor = fc;
+            lblAmt.ForeColor = fc;
+            lblStatus.ForeColor = fc;
+        }
+
+        /// <summary>
+        /// 查看当前股票详情（双击盘面）。
+        /// </summary>
+        public void ShowDetail()
+        {
+            StockModel model = _currentModel;
+            if (model == null)
+            {
+                return;
+            }
+            Util.Info(
+                "代码：" + model.Code + "\r\n" +
+                "名称：" + model.Name + "\r\n" +
+                "现价：" + model.CurrentPrice + "\r\n" +
+                "买一：" + model.BuyAmount1 + "\r\n" +
+                "卖一：" + model.SellVolume1,
+                "查看详情");
+        }
+
+        private void GridLabel_DoubleClick(object sender, EventArgs e)
+        {
+            ShowDetail();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            LayoutGrid();
+        }
+
+        /// <summary>
+        /// 紧凑四宫格布局（无分隔线、留白小）：
+        /// ┌────┬────┐
+        /// │名称│现价│
+        /// │涨跌│涨额│
+        /// └────┴────┘
+        /// 两列宽度贴合内容，各格内容在格内居中，整体在窗口内居中；
+        /// 间距按 DPI 缩放（文字为点值字体，随分辨率自动缩放）。
+        /// </summary>
+        private void LayoutGrid()
+        {
+            GridMetrics m = GetGridMetrics();
+            int contentW = m.Col1 + m.Gap + m.Col2 + m.PadH;
+            int contentH = m.RowH * 2 + m.RowGap + m.PadV;
+            int xOff = (ClientSize.Width - contentW) / 2;
+            if (xOff < 0) xOff = 0;
+            int yOff = (ClientSize.Height - contentH) / 2;
+            if (yOff < 0) yOff = 0;
+            int x1 = xOff + m.PadH / 2;
+            int x2 = x1 + m.Col1 + m.Gap;
+            int y1 = yOff + m.PadV / 2;
+            int y2 = y1 + m.RowH + m.RowGap;
+            PlaceLabel(lblName, new Rectangle(x1, y1, m.Col1, m.RowH));
+            PlaceLabel(lblPrice, new Rectangle(x2, y1, m.Col2, m.RowH));
+            PlaceLabel(lblPct, new Rectangle(x1, y2, m.Col1, m.RowH));
+            PlaceLabel(lblAmt, new Rectangle(x2, y2, m.Col2, m.RowH));
+            lblStatus.Location = new Point((ClientSize.Width - lblStatus.Width) / 2,
+                                           (ClientSize.Height - lblStatus.Height) / 2);
+        }
+
+        private void PlaceLabel(Label l, Rectangle cell)
+        {
+            l.Location = new Point(cell.X + (cell.Width - l.Width) / 2, cell.Y + (cell.Height - l.Height) / 2);
+        }
+
+        /// <summary>
+        /// 测量四宫格内容的紧凑尺寸（DPI 自适应）：窗口按此贴合内容。
+        /// </summary>
+        public Size MeasureCompactSize()
+        {
+            GridMetrics m = GetGridMetrics();
+            int w = m.Col1 + m.Gap + m.Col2 + m.PadH;
+            int h = m.RowH * 2 + m.RowGap + m.PadV;
+            if (w < 100) w = 100;
+            if (h < 30) h = 30;
+            return new Size(w, h);
+        }
+
+        private struct GridMetrics
+        {
+            public int Col1;
+            public int Col2;
+            public int RowH;
+            public int Gap;
+            public int PadH;
+            public int RowGap;
+            public int PadV;
+        }
+
+        private GridMetrics GetGridMetrics()
+        {
+            GridMetrics m = new GridMetrics();
+            float s = GetDpiScale();
+            // 列宽固定预留长数值余地（等宽字体实测）：
+            //   左列容纳 名称缩写(≤4字符)/涨跌幅(≤6字符，如 10.05%)
+            //   右列容纳 现价(≤7字符，如 9999.99)/涨跌额(≤6字符)
+            // 窗口尺寸因此恒定，行情切换不会引起跳动，数据永远落在同一格位。
+            m.Col1 = TextRenderer.MeasureText("00.00%", lblName.Font).Width;
+            m.Col2 = TextRenderer.MeasureText("0000000", lblPrice.Font).Width;
+            m.RowH = Math.Max(TextRenderer.MeasureText("0", lblName.Font).Height, 14);
+            m.Gap = (int)(6 * s);
+            m.PadH = (int)(4 * s);
+            m.RowGap = (int)(2 * s);
+            m.PadV = (int)(2 * s);
+            return m;
+        }
+
+        private float GetDpiScale()
+        {
+            try
+            {
+                using (Graphics g = CreateGraphics())
+                {
+                    return g.DpiX / 96f;
+                }
+            }
+            catch
+            {
+                return 1f;
+            }
+        }
+
         private void Timer_Tick(object sender, EventArgs e)
         {
             LoadSetting();
             if (currentIndex == -1)
             {
-                UpdateStatus($"暂无监视对象");
+                UpdateStatus("暂无监视对象");
+                if (StockUpdated != null)
+                {
+                    StockUpdated(null);
+                }
             }
             else
             {
+                string currentCode = StockConfig.StockList[currentIndex];
                 Task.Run(async () =>
                 {
-                    var currentCode = StockConfig.StockList[currentIndex];
-                    var stockModel = await GetStockInfo(currentCode);
+                    StockModel stockModel = await GetStockInfo(currentCode);
                     if (stockModel == null)
                     {
-                        UpdateStatus($"查询{currentCode}失败");
+                        UpdateStatus("查询" + currentCode + "失败");
                     }
                     else
                     {
-                        labelForStatus.Tag = stockModel;
-                        UpdateStatus($"{Util.GetPinyinInitials(stockModel.Name)}    {stockModel.CurrentPrice.ToString("F2")}" +
-                                     $"\r\n{stockModel.PricePercent+"%"}  {stockModel.ChangesAmount.ToString("F2")}"
-                            , stockModel.IsUp ? StockColor.Red : StockColor.Green);
-                        // UpdateStatus($"{Util.GetPinyinInitials(stockModel.Name)}    {stockModel.CurrentPrice.ToString("F2")}" +
-                        //              $"\r\n{stockModel.PricePercent+"%"}  {stockModel.ChangesAmount.ToString("F2")} {(stockModel.IsUp ? "↑" : "↓")}"
-                        //     , stockModel.IsUp ? StockColor.Red : StockColor.Green);
+                        _currentModel = stockModel;
+                        UpdateStatus("", stockModel.IsUp ? StockColor.Red : StockColor.Green);
+                        if (StockUpdated != null)
+                        {
+                            StockUpdated(stockModel);
+                        }
                     }
                 });
             }
@@ -90,34 +262,83 @@ namespace StockWatcher
 
         private void UpdateStatus(string text, StockColor color = StockColor.Disabled)
         {
+            _currentStockColor = color;
+            Color fc = GetForeColor(color);
+            if (color == StockColor.Disabled)
+            {
+                _currentModel = null;
+                _statusText = text;
+                lblName.Text = "";
+                lblPrice.Text = "";
+                lblPct.Text = "";
+                lblAmt.Text = "";
+                lblStatus.Text = _statusText;
+                lblStatus.ForeColor = fc;
+                lblStatus.Visible = true;
+            }
+            else
+            {
+                lblStatus.Visible = false;
+                StockModel m = _currentModel;
+                if (m != null)
+                {
+                    string name = Util.GetPinyinInitials(m.Name);
+                    if (string.IsNullOrEmpty(name))
+                    {
+                        name = m.Name;
+                    }
+                    if (name.Length > 4)
+                    {
+                        name = name.Substring(0, 4);
+                    }
+                    lblName.Text = name;
+                    lblPrice.Text = m.CurrentPrice.ToString("F2");
+                    // 无 +/- 符号：涨跌仅靠颜色区分（红涨绿跌）
+                    lblPct.Text = Math.Abs(m.PricePercent).ToString("F2") + "%";
+                    lblAmt.Text = Math.Abs(m.ChangesAmount).ToString("F2");
+                    lblName.ForeColor = fc;
+                    lblPrice.ForeColor = fc;
+                    lblPct.ForeColor = fc;
+                    lblAmt.ForeColor = fc;
+                }
+            }
+            LayoutGrid();
+        }
+
+        private Color GetForeColor(StockColor color)
+        {
+            if (_lightBackground)
+            {
+                switch (color)
+                {
+                    case StockColor.Green:
+                        return Color.FromArgb(0, 140, 0);
+                    case StockColor.Red:
+                        return Color.FromArgb(200, 0, 0);
+                    default:
+                        return Color.FromArgb(25, 25, 25);
+                }
+            }
             switch (color)
             {
                 case StockColor.Green:
-                    labelForStatus.ForeColor = Color.FromArgb(0, 120, 0);
-                    break;
+                    return Color.FromArgb(0, 170, 0);
                 case StockColor.Red:
-                    labelForStatus.ForeColor = Color.FromArgb(120, 0, 0);
-                    break;
-                case StockColor.Disabled:
-                    labelForStatus.ForeColor = Color.White;
-                    labelForStatus.Tag = null;
-                    break;
+                    return Color.FromArgb(255, 80, 80);
+                default:
+                    return Color.White;
             }
-            labelForStatus.Text = text;
         }
 
         private void LoadSetting()
         {
             StockConfig.LoadSetting();
-            maxIndex = StockConfig.StockList.Count-1;
-            if (maxIndex == 0)
-            {
-                currentIndex = 0;
-            }else if (maxIndex < 0)
+            maxIndex = StockConfig.StockList.Count - 1;
+            if (maxIndex < 0)
             {
                 currentIndex = -1;
             }
-            else if (currentIndex > maxIndex)
+            else if (currentIndex < 0 || currentIndex >= maxIndex)
             {
                 currentIndex = 0;
             }
@@ -133,64 +354,53 @@ namespace StockWatcher
             {
                 var res = await InvokeSinaApi(code);
 #if DEBUG
-                //Util.Log($"服务器返回值【{res}】");
+                //Util.Log("服务器返回值【" + res + "】");
 #endif
                 var startAt = res.IndexOf("\"") + 1;
                 if (startAt == -1)
                 {
-                    throw new Exception($"服务器返回数据异常：{res}");
+                    throw new Exception("服务器返回数据异常：" + res);
                 }
                 var length = res.LastIndexOf("\"") - res.IndexOf("\"") - 1;
                 var result = res.Substring(startAt, length);
                 if (string.IsNullOrEmpty(result))
                 {
-                    throw new Exception($"服务器返回数据异常：{res}");
+                    throw new Exception("服务器返回数据异常：" + res);
                 }
-                // Util.Log(result);
                 var arr = result.Split('~');
                 if (arr.Length < 3)
                 {
-                    throw new Exception($"服务器返回数据异常：{res}");
+                    throw new Exception("服务器返回数据异常：" + res);
                 }
-                // Util.Log(arr[1]);//名称
-                // Util.Log(arr[2]);//代码
-                // Util.Log(arr[3]);//现价
-                // Util.Log(arr[4]);//当前涨跌额
-                // Util.Log(arr[5]);//当前涨跌比
-                // Util.Log(arr[6]);//成交量
-                // Util.Log(arr[7]);//成交额
-                // Util.Log(arr[8]);//总市值
                 return new StockModel()
                 {
                     Name = arr[1],
                     Code = arr[2],
-					CurrentPrice = float.Parse(arr[3]),
-                    ChangesAmount= float.Parse(arr[4]),
+                    CurrentPrice = float.Parse(arr[3]),
+                    ChangesAmount = float.Parse(arr[4]),
                     PricePercent = float.Parse(arr[5]),
-                    BuyPrice1= 0,
-                    BuyVolume1= 0,
-                    SellPrice1= 0,
-                    SellVolume1= 0
+                    BuyPrice1 = 0,
+                    BuyVolume1 = 0,
+                    SellPrice1 = 0,
+                    SellVolume1 = 0
                 };
             }
             catch (Exception ex)
             {
                 errorCount++;
-                //记录日志
                 if (errorCount < 10)
                 {
-                    Util.Log($"查询股票【{code}】信息出错！", ex);
+                    Util.Log("查询股票【" + code + "】信息出错！", ex);
                 }
-                
+
                 return null;
             }
         }
 
         private async Task<string> InvokeSinaApi(string code)
         {
-			//var api = $"http://hq.sinajs.cn/list={code}";
-			var api = $"http://qt.gtimg.cn/q=s_{code}";
-			try
+            var api = "http://qt.gtimg.cn/q=s_" + code;
+            try
             {
                 using (var client = new HttpClient()
                 {
@@ -203,36 +413,18 @@ namespace StockWatcher
             }
             catch (Exception ex)
             {
-                //记录日志
-                Util.Log($"请求API【{api}】出错！", ex);
+                Util.Log("请求API【" + api + "】出错！", ex);
                 return "";
-            }
-        }
-
-        private void labelForStatus_DoubleClick(object sender, EventArgs e)
-        {
-            if (labelForStatus.Tag != null && labelForStatus.Tag is StockModel model)
-            {
-                Util.Info(
-                    $@"代码：{model.Code} 
-名称：{model.Name}
-现价：{model.CurrentPrice}
-买一：{model.BuyAmount1}
-卖一：{model.SellVolume1}"
-                , "查看详情");
             }
         }
     }
 
-    class StockModel
+    public class StockModel
     {
         public string Code { get; set; }
         public string Name { get; set; }
         public float CurrentPrice { get; set; }
         public float ChangesAmount { get; set; }
-        // public float PricePercent { get {
-        //       return (CurrentPrice - LastClose) / LastClose;
-        //     } }
         public float PricePercent { get; set; }
         public bool IsUp
         {
@@ -243,14 +435,22 @@ namespace StockWatcher
         }
 
         public float BuyPrice1 { get; set; }
-        public int BuyAmount1 { get {
-                return Convert.ToInt32( (this.BuyPrice1 * this.BuyVolume1) / 10000);
-            }  }
+        public int BuyAmount1
+        {
+            get
+            {
+                return Convert.ToInt32((this.BuyPrice1 * this.BuyVolume1) / 10000);
+            }
+        }
         public float BuyVolume1 { get; set; }
         public float SellPrice1 { get; set; }
-        public int SellAmount1 { get {
-                return Convert.ToInt32 (SellPrice1 * SellVolume1 / 10000);
-            } }
+        public int SellAmount1
+        {
+            get
+            {
+                return Convert.ToInt32(SellPrice1 * SellVolume1 / 10000);
+            }
+        }
         public float SellVolume1 { get; set; }
     }
 
