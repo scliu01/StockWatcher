@@ -79,13 +79,24 @@ namespace StockWatcher
 
         /// <summary>
         /// 打开设置窗口（托盘菜单/命令行 setting 共用）。
+        /// 弹窗期间暂停悬浮窗的贴靠定时循环，避免置顶重排
+        /// 导致设置窗口下拉列表被自动收回。
         /// </summary>
         private static void ShowSettingWindow()
         {
-            if (_floatForm != null && _floatForm.StockControl != null)
+            if (_floatForm == null)
+            {
+                return;
+            }
+            _floatForm.SetDockPaused(true);
+            try
             {
                 frmSetting form = new frmSetting(_floatForm.StockControl);
                 form.ShowDialog();
+            }
+            finally
+            {
+                _floatForm.SetDockPaused(false);
             }
         }
 

@@ -33,6 +33,7 @@ namespace StockWatcher
         private ToolStripMenuItem _miDock;
         private bool _dockMode;
         private Timer _dockTimer;
+        private bool _dockPaused = false;
         private Color _lastTextBg = Color.Empty;
         private bool _lightMode = false;
         private bool _inTopMostReassert = false;
@@ -195,8 +196,24 @@ namespace StockWatcher
 
         private void DockTimer_Tick(object sender, EventArgs e)
         {
-            // 拖动期间跳过：避免定时器把窗口拽回原位置（拖动失效）与重绘闪烁
-            if (_dockMode && !_dragging)
+            // 拖动/弹窗期间跳过：避免定时器把窗口拽回原位置（拖动失效）、
+            // 置顶重排关闭设置窗口的下拉列表、以及重绘闪烁
+            if (_dockMode && !_dragging && !_dockPaused)
+            {
+                ApplyDock(false);
+                SyncBackgroundWithTaskbar();
+            }
+        }
+
+        /// <summary>
+        /// 暂停/恢复贴靠定时循环（定位、置顶重排、背景同步）。
+        /// 设置窗口等模态弹窗打开期间必须暂停：每 500ms 的 SetWindowPos
+        /// 置顶重排会导致 ComboBox 下拉列表刚展开就被系统自动收回。
+        /// </summary>
+        public void SetDockPaused(bool paused)
+        {
+            _dockPaused = paused;
+            if (!paused && _dockMode)
             {
                 ApplyDock(false);
                 SyncBackgroundWithTaskbar();
@@ -456,7 +473,7 @@ namespace StockWatcher
             {
                 base.WndProc(ref m);
                 // 任务栏/其他置顶窗口抢占 Z 序后立即夺回顶层（防窗口"消失"、点击穿透）
-                if (_dockMode && !_dragging && !_inTopMostReassert)
+                if (_dockMode && !_dragging && !_dockPaused && !_inTopMostReassert)
                 {
                     _inTopMostReassert = true;
                     try
@@ -610,8 +627,17 @@ namespace StockWatcher
 
         private void MiSetting_Click(object sender, EventArgs e)
         {
-            frmSetting form = new frmSetting(_stockControl);
-            form.ShowDialog();
+            // 弹窗期间暂停贴靠定时循环，避免置顶重排关闭下拉列表
+            SetDockPaused(true);
+            try
+            {
+                frmSetting form = new frmSetting(_stockControl);
+                form.ShowDialog();
+            }
+            finally
+            {
+                SetDockPaused(false);
+            }
         }
 
         private void MiRefresh_Click(object sender, EventArgs e)
