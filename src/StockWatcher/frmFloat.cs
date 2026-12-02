@@ -29,8 +29,6 @@ namespace StockWatcher
         private StockPreviewControl _stockControl;
         private bool _dragging;
         private Point _dragStartScreenOffset;
-        private ToolStripMenuItem _miTopMost;
-        private ToolStripMenuItem _miDock;
         private bool _dockMode;
         private Timer _dockTimer;
         private bool _dockPaused = false;
@@ -132,7 +130,6 @@ namespace StockWatcher
                 }
                 ClientSize = _stockControl.MeasureCompactSize();
             }
-            UpdateMenuChecks();
         }
 
         protected override void OnShown(EventArgs e)
@@ -196,9 +193,9 @@ namespace StockWatcher
 
         private void DockTimer_Tick(object sender, EventArgs e)
         {
-            // 拖动/弹窗期间跳过：避免定时器把窗口拽回原位置（拖动失效）、
+            // 隐藏/拖动/弹窗期间跳过：避免定时器把窗口拽回原位置、重新显示、
             // 置顶重排关闭设置窗口的下拉列表、以及重绘闪烁
-            if (_dockMode && !_dragging && !_dockPaused)
+            if (_dockMode && !_dragging && !_dockPaused && Visible)
             {
                 ApplyDock(false);
                 SyncBackgroundWithTaskbar();
@@ -429,12 +426,13 @@ namespace StockWatcher
 
         private void RaiseTopMost()
         {
-            if (Handle == IntPtr.Zero)
+            // 窗口隐藏时不执行：SWP_SHOWWINDOW 会把已隐藏的窗口重新显示出来
+            if (Handle == IntPtr.Zero || !Visible)
             {
                 return;
             }
             Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0,
-                Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+                Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         }
 
         #endregion
@@ -473,7 +471,7 @@ namespace StockWatcher
             {
                 base.WndProc(ref m);
                 // 任务栏/其他置顶窗口抢占 Z 序后立即夺回顶层（防窗口"消失"、点击穿透）
-                if (_dockMode && !_dragging && !_dockPaused && !_inTopMostReassert)
+                if (_dockMode && !_dragging && !_dockPaused && Visible && !_inTopMostReassert)
                 {
                     _inTopMostReassert = true;
                     try
@@ -601,28 +599,11 @@ namespace StockWatcher
                 _dropDown = new TopMostDropDown();
                 _dropDown.Items.Add(new ToolStripMenuItem("设置", null, MiSetting_Click));
                 _dropDown.Items.Add(new ToolStripMenuItem("立即刷新", null, MiRefresh_Click));
-                _miTopMost = new ToolStripMenuItem("置顶", null, MiTopMost_Click);
-                _dropDown.Items.Add(_miTopMost);
-                _miDock = new ToolStripMenuItem("贴靠任务栏", null, MiDock_Click);
-                _dropDown.Items.Add(_miDock);
                 _dropDown.Items.Add(new ToolStripSeparator());
-                _dropDown.Items.Add(new ToolStripMenuItem("隐藏悬浮窗", null, MiHide_Click));
+                _dropDown.Items.Add(new ToolStripMenuItem("隐藏", null, MiHide_Click));
                 _dropDown.Items.Add(new ToolStripMenuItem("退出", null, MiExit_Click));
             }
-            UpdateMenuChecks();
             _dropDown.Show(this, PointToClient(screenPos));
-        }
-
-        private void UpdateMenuChecks()
-        {
-            if (_miTopMost != null)
-            {
-                _miTopMost.Checked = TopMost;
-            }
-            if (_miDock != null)
-            {
-                _miDock.Checked = _dockMode;
-            }
         }
 
         private void MiSetting_Click(object sender, EventArgs e)
@@ -643,16 +624,6 @@ namespace StockWatcher
         private void MiRefresh_Click(object sender, EventArgs e)
         {
             _stockControl.RefreshNow();
-        }
-
-        private void MiTopMost_Click(object sender, EventArgs e)
-        {
-            TopMost = !TopMost;
-        }
-
-        private void MiDock_Click(object sender, EventArgs e)
-        {
-            SetDockMode(!_dockMode);
         }
 
         private void MiHide_Click(object sender, EventArgs e)

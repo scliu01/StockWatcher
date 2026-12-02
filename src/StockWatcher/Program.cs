@@ -20,7 +20,6 @@ namespace StockWatcher
         private static Icon _trayIconImage;
         private static frmFloat _floatForm;
         private static ToolStripMenuItem _miAutoStart;
-        private static ToolStripMenuItem _miDock;
         private static bool _openSettingOnStart = false;
 
         private const string RUN_KEY_PATH = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -163,9 +162,6 @@ namespace StockWatcher
             miToggle.Click += new EventHandler(MiToggle_Click);
             ToolStripMenuItem miSetting = new ToolStripMenuItem("设置");
             miSetting.Click += new EventHandler(MiSetting_Click);
-            _miDock = new ToolStripMenuItem("贴靠任务栏");
-            _miDock.Checked = _floatForm.DockMode;
-            _miDock.Click += new EventHandler(MiDock_Click);
             _miAutoStart = new ToolStripMenuItem("开机自启");
             _miAutoStart.Checked = IsAutoStart();
             _miAutoStart.Click += new EventHandler(MiAutoStart_Click);
@@ -174,7 +170,6 @@ namespace StockWatcher
 
             menu.Items.Add(miToggle);
             menu.Items.Add(miSetting);
-            menu.Items.Add(_miDock);
             menu.Items.Add(_miAutoStart);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(miExit);
@@ -194,10 +189,6 @@ namespace StockWatcher
             if (_miAutoStart != null)
             {
                 _miAutoStart.Checked = IsAutoStart();
-            }
-            if (_miDock != null && _floatForm != null)
-            {
-                _miDock.Checked = _floatForm.DockMode;
             }
         }
 
@@ -220,14 +211,6 @@ namespace StockWatcher
         private static void MiToggle_Click(object sender, EventArgs e)
         {
             ToggleFloat();
-        }
-
-        private static void MiDock_Click(object sender, EventArgs e)
-        {
-            if (_floatForm != null)
-            {
-                _floatForm.SetDockMode(!_floatForm.DockMode);
-            }
         }
 
         private static void MiSetting_Click(object sender, EventArgs e)
