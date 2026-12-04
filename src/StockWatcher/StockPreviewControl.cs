@@ -352,38 +352,13 @@ namespace StockWatcher
         {
             try
             {
-                var res = await InvokeSinaApi(code);
-#if DEBUG
-                //Util.Log("服务器返回值【" + res + "】");
-#endif
-                var startAt = res.IndexOf("\"") + 1;
-                if (startAt == -1)
+                // 首选腾讯源，失败/数据异常自动切换新浪备用源
+                StockModel model = await FetchTencent(code);
+                if (model == null)
                 {
-                    throw new Exception("服务器返回数据异常：" + res);
+                    model = await FetchSina(code);
                 }
-                var length = res.LastIndexOf("\"") - res.IndexOf("\"") - 1;
-                var result = res.Substring(startAt, length);
-                if (string.IsNullOrEmpty(result))
-                {
-                    throw new Exception("服务器返回数据异常：" + res);
-                }
-                var arr = result.Split('~');
-                if (arr.Length < 3)
-                {
-                    throw new Exception("服务器返回数据异常：" + res);
-                }
-                return new StockModel()
-                {
-                    Name = arr[1],
-                    Code = arr[2],
-                    CurrentPrice = float.Parse(arr[3]),
-                    ChangesAmount = float.Parse(arr[4]),
-                    PricePercent = float.Parse(arr[5]),
-                    BuyPrice1 = 0,
-                    BuyVolume1 = 0,
-                    SellPrice1 = 0,
-                    SellVolume1 = 0
-                };
+                return model;
             }
             catch (Exception ex)
             {
@@ -397,9 +372,103 @@ namespace StockWatcher
             }
         }
 
-        private async Task<string> InvokeSinaApi(string code)
+        /// <summary>
+        /// 腾讯行情源：v_s_sh600498="1~烽火通信~600498~32.00~0.71~2.xx~..."
+        /// 字段以 ~ 分隔：[1]名称 [2]代码 [3]现价 [4]涨跌额 [5]涨跌比。
+        /// </summary>
+        private async Task<StockModel> FetchTencent(string code)
         {
-            var api = "http://qt.gtimg.cn/q=s_" + code;
+            string res = await HttpGet("http://qt.gtimg.cn/q=s_" + code);
+            if (string.IsNullOrEmpty(res))
+            {
+                return null;
+            }
+            string result = ExtractQuoted(res);
+            if (string.IsNullOrEmpty(result))
+            {
+                return null;
+            }
+            string[] arr = result.Split('~');
+            if (arr.Length < 6 || string.IsNullOrEmpty(arr[3]))
+            {
+                return null;
+            }
+            return new StockModel()
+            {
+                Name = arr[1],
+                Code = arr[2],
+                CurrentPrice = ParseFloat(arr[3]),
+                ChangesAmount = ParseFloat(arr[4]),
+                PricePercent = ParseFloat(arr[5]),
+                BuyPrice1 = 0,
+                BuyVolume1 = 0,
+                SellPrice1 = 0,
+                SellVolume1 = 0
+            };
+        }
+
+        /// <summary>
+        /// 新浪备用源：var hq_str_sh600498="烽火通信,今开,昨收,现价,最高,最低,..."
+        /// 字段以 , 分隔：[0]名称 [2]昨收 [3]现价；涨跌额=现价-昨收，涨跌比=(现价-昨收)/昨收。
+        /// </summary>
+        private async Task<StockModel> FetchSina(string code)
+        {
+            string res = await HttpGet("https://hq.sinajs.cn/list=" + code);
+            if (string.IsNullOrEmpty(res))
+            {
+                return null;
+            }
+            string result = ExtractQuoted(res);
+            if (string.IsNullOrEmpty(result))
+            {
+                return null;
+            }
+            string[] arr = result.Split(',');
+            if (arr.Length < 4 || string.IsNullOrEmpty(arr[0]) || string.IsNullOrEmpty(arr[3]))
+            {
+                return null;
+            }
+            float price = ParseFloat(arr[3]);
+            float prevClose = ParseFloat(arr[2]);
+            float changes = price - prevClose;
+            float pct = prevClose != 0 ? changes / prevClose * 100f : 0f;
+            return new StockModel()
+            {
+                Name = arr[0],
+                Code = code,
+                CurrentPrice = price,
+                ChangesAmount = changes,
+                PricePercent = pct,
+                BuyPrice1 = 0,
+                BuyVolume1 = 0,
+                SellPrice1 = 0,
+                SellVolume1 = 0
+            };
+        }
+
+        /// <summary>
+        /// 提取响应中第一对引号内的内容；无引号或空时返回空串（防御接口超时返回空串导致的解析越界）。
+        /// </summary>
+        private string ExtractQuoted(string res)
+        {
+            int s = res.IndexOf('"');
+            int e = res.LastIndexOf('"');
+            if (s < 0 || e <= s)
+            {
+                return "";
+            }
+            return res.Substring(s + 1, e - s - 1);
+        }
+
+        private float ParseFloat(string s)
+        {
+            float v = 0f;
+            float.TryParse(s, out v);
+            return v;
+        }
+
+        private async Task<string> HttpGet(string url)
+        {
             try
             {
                 using (var client = new HttpClient()
@@ -408,12 +477,12 @@ namespace StockWatcher
                 })
                 {
                     client.DefaultRequestHeaders.Add("Referer", "http://finance.sina.com.cn");
-                    return await client.GetStringAsync(api);
+                    return await client.GetStringAsync(url);
                 }
             }
             catch (Exception ex)
             {
-                Util.Log("请求API【" + api + "】出错！", ex);
+                Util.Log("请求API【" + url + "】出错！", ex);
                 return "";
             }
         }
