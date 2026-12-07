@@ -67,7 +67,8 @@ namespace StockWatcher
         }
 
         /// <summary>
-        /// 解析 STOCK_LIST 原始文本：项格式 代码 或 代码:成本价，逗号分隔。
+        /// 解析 STOCK_LIST 原始文本：项格式 代码[:成本价[:持仓数量]]，逗号分隔。
+        /// 例：600498、600498:25.50、600498:25.50:1000、600498::1000。
         /// </summary>
         private static List<StockEntry> ParseEntries(string raw)
         {
@@ -84,19 +85,23 @@ namespace StockWatcher
                     continue;
                 }
                 var entry = new StockEntry();
-                int idx = part.IndexOf(':');
-                if (idx > 0)
+                string[] segs = part.Split(':');
+                entry.Code = segs[0].Trim();
+                if (segs.Length > 1 && segs[1].Trim().Length > 0)
                 {
-                    entry.Code = part.Substring(0, idx).Trim();
                     float cost;
-                    if (float.TryParse(part.Substring(idx + 1).Trim(), out cost))
+                    if (float.TryParse(segs[1].Trim(), out cost))
                     {
                         entry.Cost = cost;
                     }
                 }
-                else
+                if (segs.Length > 2 && segs[2].Trim().Length > 0)
                 {
-                    entry.Code = part;
+                    float shares;
+                    if (float.TryParse(segs[2].Trim(), out shares))
+                    {
+                        entry.Shares = shares;
+                    }
                 }
                 if (entry.Code.Length > 0)
                 {
@@ -114,6 +119,7 @@ namespace StockWatcher
             }
             _StockList.Clear();
             _costMap.Clear();
+            _sharesMap.Clear();
             foreach (var entry in _entries)
             {
                 _StockList.Add(entry.Code);
@@ -121,11 +127,15 @@ namespace StockWatcher
                 {
                     _costMap[entry.Code] = entry.Cost;
                 }
+                if (entry.Shares > 0)
+                {
+                    _sharesMap[entry.Code] = entry.Shares;
+                }
             }
         }
 
         /// <summary>
-        /// 读取监控列表（含可选成本价），供设置窗口回显。
+        /// 读取监控列表（含可选成本价/持仓数量），供设置窗口回显。
         /// </summary>
         public static List<StockEntry> LoadEntries()
         {
@@ -135,13 +145,14 @@ namespace StockWatcher
                 var e = new StockEntry();
                 e.Code = entry.Code;
                 e.Cost = entry.Cost;
+                e.Shares = entry.Shares;
                 copy.Add(e);
             }
             return copy;
         }
 
         /// <summary>
-        /// 保存监控列表（含可选成本价），写回配置文件并更新缓存。
+        /// 保存监控列表（含可选成本价/持仓数量），写回配置文件并更新缓存。
         /// </summary>
         public static void SaveEntries(List<StockEntry> entries)
         {
@@ -158,14 +169,7 @@ namespace StockWatcher
                     }
                     seen.Add(entry.Code);
                     _entries.Add(entry);
-                    if (entry.Cost > 0)
-                    {
-                        parts.Add(entry.Code + ":" + entry.Cost.ToString("0.###"));
-                    }
-                    else
-                    {
-                        parts.Add(entry.Code);
-                    }
+                    parts.Add(FormatEntry(entry));
                 }
             }
             if (parts.Count == 0)
@@ -177,6 +181,20 @@ namespace StockWatcher
             INIHelper.Write(CONFIG_PATH, INI_PROPERTY_STOCK_LIST, string.Join(",", parts.ToArray()));
         }
 
+        private static string FormatEntry(StockEntry entry)
+        {
+            string item = entry.Code;
+            if (entry.Cost > 0 || entry.Shares > 0)
+            {
+                item += ":" + (entry.Cost > 0 ? entry.Cost.ToString("0.###") : "");
+            }
+            if (entry.Shares > 0)
+            {
+                item += ":" + entry.Shares.ToString("0.###");
+            }
+            return item;
+        }
+
         /// <summary>
         /// 查询指定股票的成本价；未填写时返回 0。
         /// </summary>
@@ -186,6 +204,19 @@ namespace StockWatcher
             if (_costMap.TryGetValue(code, out cost))
             {
                 return cost;
+            }
+            return 0f;
+        }
+
+        /// <summary>
+        /// 查询指定股票的持仓数量；未填写时返回 0。
+        /// </summary>
+        public static float GetShares(string code)
+        {
+            float shares;
+            if (_sharesMap.TryGetValue(code, out shares))
+            {
+                return shares;
             }
             return 0f;
         }
@@ -235,6 +266,7 @@ namespace StockWatcher
         private static List<string> _StockList = new List<string>();
         private static List<StockEntry> _entries = new List<StockEntry>();
         private static readonly Dictionary<string, float> _costMap = new Dictionary<string, float>();
+        private static readonly Dictionary<string, float> _sharesMap = new Dictionary<string, float>();
 
         public static List<string> StockList
         {
@@ -297,11 +329,12 @@ namespace StockWatcher
     }
 
     /// <summary>
-    /// 监控项：股票代码 + 可选成本价（0 表示未填写）。
+    /// 监控项：股票代码 + 可选成本价 + 可选持仓数量（0 表示未填写）。
     /// </summary>
     public class StockEntry
     {
         public string Code;
         public float Cost;
+        public float Shares;
     }
 }

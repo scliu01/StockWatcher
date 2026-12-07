@@ -105,8 +105,8 @@ namespace StockWatcher
         }
 
         /// <summary>
-        /// 查看当前股票详情（双击盘面）：代码、名称、现价、
-        /// 成本价（设置里选填）、盈亏额、盈亏比。
+        /// 查看当前股票详情（双击盘面）：代码、名称、现价、成本价、
+        /// 持仓数量、盈亏额、盈亏比、盈亏总额（成本价/持仓数量为设置中选填）。
         /// </summary>
         public void ShowDetail()
         {
@@ -128,9 +128,27 @@ namespace StockWatcher
             }
             else
             {
-                text += "\r\n成本价：未设置（设置中可填 代码:成本价）" +
+                text += "\r\n成本价：未设置（设置中可填 代码:成本价:持仓数量）" +
                         "\r\n盈亏额：--" +
                         "\r\n盈亏比：--";
+            }
+            if (model.Shares > 0)
+            {
+                text += "\r\n持仓数量：" + model.Shares.ToString("0.###");
+                if (model.CostPrice > 0)
+                {
+                    float profitTotal = (model.CurrentPrice - model.CostPrice) * model.Shares;
+                    text += "\r\n盈亏总额：" + profitTotal.ToString("F2");
+                }
+                else
+                {
+                    text += "\r\n盈亏总额：--";
+                }
+            }
+            else
+            {
+                text += "\r\n持仓数量：未设置" +
+                        "\r\n盈亏总额：--";
             }
             Util.Info(text, "查看详情");
         }
@@ -261,8 +279,9 @@ namespace StockWatcher
                     }
                     else
                     {
-                        // 关联设置里选填的成本价（未填为 0）
+                        // 关联设置里选填的成本价与持仓数量（未填为 0）
                         stockModel.CostPrice = StockConfig.GetCost(currentCode);
+                        stockModel.Shares = StockConfig.GetShares(currentCode);
                         _currentModel = stockModel;
                         UpdateStatus("", stockModel.IsUp ? StockColor.Red : StockColor.Green);
                         if (StockUpdated != null)
@@ -503,6 +522,8 @@ namespace StockWatcher
         public float PricePercent { get; set; }
         /// <summary>成本价（设置中选填，0 表示未填写）。</summary>
         public float CostPrice { get; set; }
+        /// <summary>持仓数量（设置中选填，0 表示未填写）。</summary>
+        public float Shares { get; set; }
         public bool IsUp
         {
             get

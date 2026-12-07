@@ -22,14 +22,16 @@ namespace StockWatcher
             foreach (var entry in entries)
             {
                 string code = entry.Code.Length >= 6 ? entry.Code.Substring(entry.Code.Length - 6) : entry.Code;
-                if (entry.Cost > 0)
+                string line = code;
+                if (entry.Cost > 0 || entry.Shares > 0)
                 {
-                    lines.Add(code + ":" + entry.Cost.ToString("0.###"));
+                    line += ":" + (entry.Cost > 0 ? entry.Cost.ToString("0.###") : "");
                 }
-                else
+                if (entry.Shares > 0)
                 {
-                    lines.Add(code);
+                    line += ":" + entry.Shares.ToString("0.###");
                 }
+                lines.Add(line);
             }
             this.textBoxStockList.Text = string.Join("\r\n", lines);
         }
@@ -81,23 +83,10 @@ namespace StockWatcher
                 {
                     continue;
                 }
-                // 支持格式：代码 或 代码:成本价（也兼容逗号/全角冒号分隔）
-                string codePart = line;
-                string costPart = "";
-                int sep = line.IndexOf(':');
-                if (sep < 0)
-                {
-                    sep = line.IndexOf(',');
-                }
-                if (sep < 0)
-                {
-                    sep = line.IndexOf('：');
-                }
-                if (sep >= 0)
-                {
-                    codePart = line.Substring(0, sep).Trim();
-                    costPart = line.Substring(sep + 1).Trim();
-                }
+                // 支持格式：代码 或 代码:成本价 或 代码:成本价:持仓数量（兼容逗号/全角分隔）
+                string normalized = line.Replace('：', ':').Replace('，', ':').Replace(',', ':');
+                string[] segs = normalized.Split(':');
+                string codePart = segs[0].Trim();
                 var _code = Util.ReturnFixStockCode(codePart);
                 if (string.IsNullOrEmpty(_code))
                 {
@@ -107,15 +96,26 @@ namespace StockWatcher
                 var entry = new StockEntry();
                 entry.Code = _code;
                 entry.Cost = 0f;
-                if (!string.IsNullOrEmpty(costPart))
+                entry.Shares = 0f;
+                if (segs.Length > 1 && segs[1].Trim().Length > 0)
                 {
                     float cost;
-                    if (!float.TryParse(costPart, out cost) || cost <= 0)
+                    if (!float.TryParse(segs[1].Trim(), out cost) || cost <= 0)
                     {
-                        Util.Alert("【" + line + "】的成本价格式不正确（示例：600498:25.50），请检查！");
+                        Util.Alert("【" + line + "】的成本价格式不正确（示例：600498:25.50:1000），请检查！");
                         return;
                     }
                     entry.Cost = cost;
+                }
+                if (segs.Length > 2 && segs[2].Trim().Length > 0)
+                {
+                    float shares;
+                    if (!float.TryParse(segs[2].Trim(), out shares) || shares <= 0)
+                    {
+                        Util.Alert("【" + line + "】的持仓数量格式不正确（示例：600498:25.50:1000），请检查！");
+                        return;
+                    }
+                    entry.Shares = shares;
                 }
                 entries.Add(entry);
             }
