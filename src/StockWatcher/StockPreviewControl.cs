@@ -106,7 +106,8 @@ namespace StockWatcher
 
         /// <summary>
         /// 查看当前股票详情（双击盘面）：代码、名称、现价、成本价、
-        /// 持仓数量、盈亏额、盈亏比、盈亏总额（成本价/持仓数量为设置中选填）。
+        /// 盈亏额、盈亏比、盈亏总额（成本价/持仓数量为设置中选填，
+        /// 持仓数量不单独显示，仅参与盈亏总额计算）。
         /// </summary>
         public void ShowDetail()
         {
@@ -128,27 +129,18 @@ namespace StockWatcher
             }
             else
             {
-                text += "\r\n成本价：未设置（设置中可填 代码:成本价:持仓数量）" +
+                text += "\r\n成本价：未设置(成本中可选填 代码:成本价)" +
                         "\r\n盈亏额：--" +
                         "\r\n盈亏比：--";
             }
-            if (model.Shares > 0)
+            if (model.CostPrice > 0 && model.Shares > 0)
             {
-                text += "\r\n持仓数量：" + model.Shares.ToString("0.###");
-                if (model.CostPrice > 0)
-                {
-                    float profitTotal = (model.CurrentPrice - model.CostPrice) * model.Shares;
-                    text += "\r\n盈亏总额：" + profitTotal.ToString("F2");
-                }
-                else
-                {
-                    text += "\r\n盈亏总额：--";
-                }
+                float profitTotal = (model.CurrentPrice - model.CostPrice) * model.Shares;
+                text += "\r\n盈亏总额：" + profitTotal.ToString("F2");
             }
             else
             {
-                text += "\r\n持仓数量：未设置" +
-                        "\r\n盈亏总额：--";
+                text += "\r\n盈亏总额：未设置(成本中可选填 代码:成本价:持仓数量)";
             }
             Util.Info(text, "查看详情");
         }
