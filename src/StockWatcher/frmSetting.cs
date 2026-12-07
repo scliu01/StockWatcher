@@ -17,9 +17,21 @@ namespace StockWatcher
 
         private void LoadStockList()
         {
-            var list = (from a in StockConfig.StockList
-                        select a.Substring(a.Length - 6)).ToList();
-            this.textBoxStockList.Text = string.Join("\r\n", list);
+            var entries = StockConfig.LoadEntries();
+            var lines = new List<string>();
+            foreach (var entry in entries)
+            {
+                string code = entry.Code.Length >= 6 ? entry.Code.Substring(entry.Code.Length - 6) : entry.Code;
+                if (entry.Cost > 0)
+                {
+                    lines.Add(code + ":" + entry.Cost.ToString("0.###"));
+                }
+                else
+                {
+                    lines.Add(code);
+                }
+            }
+            this.textBoxStockList.Text = string.Join("\r\n", lines);
         }
 
         private void buttonForAddStock_Click(object sender, EventArgs e)
@@ -61,19 +73,54 @@ namespace StockWatcher
             var refreshInterval = int.Parse(this.comboBoxForRefresh.SelectedItem.ToString());
             var stockList = this.textBoxStockList.Text.Trim();
             var arr = stockList.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            var list = new List<string>();
+            var entries = new List<StockEntry>();
             foreach (var item in arr)
             {
-                var _code = Util.ReturnFixStockCode(item);
+                var line = item.Trim();
+                if (line.Length == 0)
+                {
+                    continue;
+                }
+                // 支持格式：代码 或 代码:成本价（也兼容逗号/全角冒号分隔）
+                string codePart = line;
+                string costPart = "";
+                int sep = line.IndexOf(':');
+                if (sep < 0)
+                {
+                    sep = line.IndexOf(',');
+                }
+                if (sep < 0)
+                {
+                    sep = line.IndexOf('：');
+                }
+                if (sep >= 0)
+                {
+                    codePart = line.Substring(0, sep).Trim();
+                    costPart = line.Substring(sep + 1).Trim();
+                }
+                var _code = Util.ReturnFixStockCode(codePart);
                 if (string.IsNullOrEmpty(_code))
                 {
-                    Util.Alert("您输入的股票代码【" + item + "】不是正确的代码，请检查！");
+                    Util.Alert("您输入的股票代码【" + codePart + "】不是正确的代码，请检查！");
                     return;
                 }
-                list.Add(_code);
+                var entry = new StockEntry();
+                entry.Code = _code;
+                entry.Cost = 0f;
+                if (!string.IsNullOrEmpty(costPart))
+                {
+                    float cost;
+                    if (!float.TryParse(costPart, out cost) || cost <= 0)
+                    {
+                        Util.Alert("【" + line + "】的成本价格式不正确（示例：600498:25.50），请检查！");
+                        return;
+                    }
+                    entry.Cost = cost;
+                }
+                entries.Add(entry);
             }
             StockConfig.RefreshInterval = refreshInterval;
-            StockConfig.StockList = list;
+            StockConfig.SaveEntries(entries);
             userControl.ResetTimer();
             Util.Alert("保存成功！");
             this.Close();

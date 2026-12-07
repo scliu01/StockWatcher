@@ -55,16 +55,8 @@ namespace StockWatcher
         {
             CheckSettingFile();
             var stockListStr = INIHelper.Read(CONFIG_PATH, INI_PROPERTY_STOCK_LIST, CODE_SH_STOCK + "," + CODE_SZ_STOCK);
-            if (_StockList == null)
-            {
-                _StockList = new List<string>();
-            }
-            _StockList.Clear();
-            if (!string.IsNullOrEmpty(stockListStr))
-            {
-                _StockList.AddRange(from a in stockListStr.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
-                                    select a.Trim());
-            }
+            _entries = ParseEntries(stockListStr);
+            SyncCacheFromEntries();
             var refreshIntervalStr = INIHelper.Read(CONFIG_PATH, INI_PROPERTY_REFRESH_INTERVAL, DEFAULT_REFRESH_INTERVAL);
             int refreshInterval = 3;
             if (!int.TryParse(refreshIntervalStr, out refreshInterval))
@@ -72,6 +64,130 @@ namespace StockWatcher
                 INIHelper.Write(CONFIG_PATH, INI_PROPERTY_REFRESH_INTERVAL, DEFAULT_REFRESH_INTERVAL);
             }
             _RefreshInterval = refreshInterval;
+        }
+
+        /// <summary>
+        /// 解析 STOCK_LIST 原始文本：项格式 代码 或 代码:成本价，逗号分隔。
+        /// </summary>
+        private static List<StockEntry> ParseEntries(string raw)
+        {
+            var list = new List<StockEntry>();
+            if (string.IsNullOrEmpty(raw))
+            {
+                return list;
+            }
+            foreach (var item in raw.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var part = item.Trim();
+                if (part.Length == 0)
+                {
+                    continue;
+                }
+                var entry = new StockEntry();
+                int idx = part.IndexOf(':');
+                if (idx > 0)
+                {
+                    entry.Code = part.Substring(0, idx).Trim();
+                    float cost;
+                    if (float.TryParse(part.Substring(idx + 1).Trim(), out cost))
+                    {
+                        entry.Cost = cost;
+                    }
+                }
+                else
+                {
+                    entry.Code = part;
+                }
+                if (entry.Code.Length > 0)
+                {
+                    list.Add(entry);
+                }
+            }
+            return list;
+        }
+
+        private static void SyncCacheFromEntries()
+        {
+            if (_StockList == null)
+            {
+                _StockList = new List<string>();
+            }
+            _StockList.Clear();
+            _costMap.Clear();
+            foreach (var entry in _entries)
+            {
+                _StockList.Add(entry.Code);
+                if (entry.Cost > 0)
+                {
+                    _costMap[entry.Code] = entry.Cost;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 读取监控列表（含可选成本价），供设置窗口回显。
+        /// </summary>
+        public static List<StockEntry> LoadEntries()
+        {
+            var copy = new List<StockEntry>();
+            foreach (var entry in _entries)
+            {
+                var e = new StockEntry();
+                e.Code = entry.Code;
+                e.Cost = entry.Cost;
+                copy.Add(e);
+            }
+            return copy;
+        }
+
+        /// <summary>
+        /// 保存监控列表（含可选成本价），写回配置文件并更新缓存。
+        /// </summary>
+        public static void SaveEntries(List<StockEntry> entries)
+        {
+            _entries = new List<StockEntry>();
+            var parts = new List<string>();
+            var seen = new HashSet<string>();
+            if (entries != null)
+            {
+                foreach (var entry in entries)
+                {
+                    if (entry == null || string.IsNullOrEmpty(entry.Code) || seen.Contains(entry.Code))
+                    {
+                        continue;
+                    }
+                    seen.Add(entry.Code);
+                    _entries.Add(entry);
+                    if (entry.Cost > 0)
+                    {
+                        parts.Add(entry.Code + ":" + entry.Cost.ToString("0.###"));
+                    }
+                    else
+                    {
+                        parts.Add(entry.Code);
+                    }
+                }
+            }
+            if (parts.Count == 0)
+            {
+                parts.Add(CODE_SH_STOCK);
+                parts.Add(CODE_SZ_STOCK);
+            }
+            SyncCacheFromEntries();
+            INIHelper.Write(CONFIG_PATH, INI_PROPERTY_STOCK_LIST, string.Join(",", parts.ToArray()));
+        }
+
+        /// <summary>
+        /// 查询指定股票的成本价；未填写时返回 0。
+        /// </summary>
+        public static float GetCost(string code)
+        {
+            float cost;
+            if (_costMap.TryGetValue(code, out cost))
+            {
+                return cost;
+            }
+            return 0f;
         }
 
         /// <summary>
@@ -116,7 +232,10 @@ namespace StockWatcher
             }
         }
 
-        private static List<string> _StockList = null;
+        private static List<string> _StockList = new List<string>();
+        private static List<StockEntry> _entries = new List<StockEntry>();
+        private static readonly Dictionary<string, float> _costMap = new Dictionary<string, float>();
+
         public static List<string> StockList
         {
             get
@@ -125,20 +244,21 @@ namespace StockWatcher
             }
             set
             {
-                if (value == null)
+                var codes = value ?? new List<string>();
+                // 保留已有成本价，重新组织后写回配置文件
+                var entries = new List<StockEntry>();
+                foreach (var code in codes)
                 {
-                    _StockList = new List<string>();
+                    if (string.IsNullOrEmpty(code))
+                    {
+                        continue;
+                    }
+                    var entry = new StockEntry();
+                    entry.Code = code;
+                    entry.Cost = GetCost(code);
+                    entries.Add(entry);
                 }
-                else
-                {
-                    _StockList = value;
-                }
-                var codeList = string.Join(",", _StockList.Where(p => !string.IsNullOrEmpty(p)).Distinct().ToArray());
-                if (string.IsNullOrEmpty(codeList))
-                {
-                    codeList = CODE_SH_STOCK + "," + CODE_SZ_STOCK;
-                }
-                INIHelper.Write(CONFIG_PATH, INI_PROPERTY_STOCK_LIST, codeList);
+                SaveEntries(entries);
             }
         }
 
@@ -174,5 +294,14 @@ namespace StockWatcher
                 INIHelper.Write(CONFIG_PATH, INI_PROPERTY_REFRESH_INTERVAL, "" + _RefreshInterval);
             }
         }
+    }
+
+    /// <summary>
+    /// 监控项：股票代码 + 可选成本价（0 表示未填写）。
+    /// </summary>
+    public class StockEntry
+    {
+        public string Code;
+        public float Cost;
     }
 }

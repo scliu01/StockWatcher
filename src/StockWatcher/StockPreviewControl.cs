@@ -105,7 +105,8 @@ namespace StockWatcher
         }
 
         /// <summary>
-        /// 查看当前股票详情（双击盘面）。
+        /// 查看当前股票详情（双击盘面）：代码、名称、现价、
+        /// 成本价（设置里选填）、盈亏额、盈亏比。
         /// </summary>
         public void ShowDetail()
         {
@@ -114,13 +115,24 @@ namespace StockWatcher
             {
                 return;
             }
-            Util.Info(
-                "代码：" + model.Code + "\r\n" +
-                "名称：" + model.Name + "\r\n" +
-                "现价：" + model.CurrentPrice + "\r\n" +
-                "买一：" + model.BuyAmount1 + "\r\n" +
-                "卖一：" + model.SellVolume1,
-                "查看详情");
+            string text = "代码：" + model.Code + "\r\n" +
+                          "名称：" + model.Name + "\r\n" +
+                          "现价：" + model.CurrentPrice.ToString("F2");
+            if (model.CostPrice > 0)
+            {
+                float profitAmount = model.CurrentPrice - model.CostPrice;
+                float profitPercent = (model.CurrentPrice - model.CostPrice) / model.CostPrice * 100f;
+                text += "\r\n成本价：" + model.CostPrice.ToString("F2") +
+                        "\r\n盈亏额：" + profitAmount.ToString("F2") +
+                        "\r\n盈亏比：" + profitPercent.ToString("F2") + "%";
+            }
+            else
+            {
+                text += "\r\n成本价：未设置（设置中可填 代码:成本价）" +
+                        "\r\n盈亏额：--" +
+                        "\r\n盈亏比：--";
+            }
+            Util.Info(text, "查看详情");
         }
 
         private void GridLabel_DoubleClick(object sender, EventArgs e)
@@ -249,6 +261,8 @@ namespace StockWatcher
                     }
                     else
                     {
+                        // 关联设置里选填的成本价（未填为 0）
+                        stockModel.CostPrice = StockConfig.GetCost(currentCode);
                         _currentModel = stockModel;
                         UpdateStatus("", stockModel.IsUp ? StockColor.Red : StockColor.Green);
                         if (StockUpdated != null)
@@ -399,11 +413,7 @@ namespace StockWatcher
                 Code = arr[2],
                 CurrentPrice = ParseFloat(arr[3]),
                 ChangesAmount = ParseFloat(arr[4]),
-                PricePercent = ParseFloat(arr[5]),
-                BuyPrice1 = 0,
-                BuyVolume1 = 0,
-                SellPrice1 = 0,
-                SellVolume1 = 0
+                PricePercent = ParseFloat(arr[5])
             };
         }
 
@@ -438,11 +448,7 @@ namespace StockWatcher
                 Code = code,
                 CurrentPrice = price,
                 ChangesAmount = changes,
-                PricePercent = pct,
-                BuyPrice1 = 0,
-                BuyVolume1 = 0,
-                SellPrice1 = 0,
-                SellVolume1 = 0
+                PricePercent = pct
             };
         }
 
@@ -495,6 +501,8 @@ namespace StockWatcher
         public float CurrentPrice { get; set; }
         public float ChangesAmount { get; set; }
         public float PricePercent { get; set; }
+        /// <summary>成本价（设置中选填，0 表示未填写）。</summary>
+        public float CostPrice { get; set; }
         public bool IsUp
         {
             get
@@ -502,25 +510,6 @@ namespace StockWatcher
                 return ChangesAmount > 0;
             }
         }
-
-        public float BuyPrice1 { get; set; }
-        public int BuyAmount1
-        {
-            get
-            {
-                return Convert.ToInt32((this.BuyPrice1 * this.BuyVolume1) / 10000);
-            }
-        }
-        public float BuyVolume1 { get; set; }
-        public float SellPrice1 { get; set; }
-        public int SellAmount1
-        {
-            get
-            {
-                return Convert.ToInt32(SellPrice1 * SellVolume1 / 10000);
-            }
-        }
-        public float SellVolume1 { get; set; }
     }
 
     enum StockColor
