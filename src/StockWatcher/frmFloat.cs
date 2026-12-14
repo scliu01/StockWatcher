@@ -35,6 +35,7 @@ namespace StockWatcher
         private Color _lastTextBg = Color.Empty;
         private bool _lightMode = false;
         private bool _inTopMostReassert = false;
+        private int _errLogCount = 0;
 
         public frmFloat()
         {
@@ -197,8 +198,20 @@ namespace StockWatcher
             // 置顶重排关闭设置窗口的下拉列表、以及重绘闪烁
             if (_dockMode && !_dragging && !_dockPaused && Visible)
             {
-                ApplyDock(false);
-                SyncBackgroundWithTaskbar();
+                try
+                {
+                    ApplyDock(false);
+                    SyncBackgroundWithTaskbar();
+                }
+                catch (Exception ex)
+                {
+                    // 锁屏/息屏/休眠唤醒等场景可能出现屏显句柄异常，忽略并限频记录
+                    if (_errLogCount < 3)
+                    {
+                        _errLogCount++;
+                        Util.Log("贴靠定时器异常（已忽略）", ex);
+                    }
+                }
             }
         }
 
@@ -212,8 +225,19 @@ namespace StockWatcher
             _dockPaused = paused;
             if (!paused && _dockMode)
             {
-                ApplyDock(false);
-                SyncBackgroundWithTaskbar();
+                try
+                {
+                    ApplyDock(false);
+                    SyncBackgroundWithTaskbar();
+                }
+                catch (Exception ex)
+                {
+                    if (_errLogCount < 3)
+                    {
+                        _errLogCount++;
+                        Util.Log("恢复贴靠异常（已忽略）", ex);
+                    }
+                }
             }
         }
 
@@ -222,36 +246,48 @@ namespace StockWatcher
         /// 仅把任务栏当前底色同步到文字衬底（衬底紧贴文字、与任务栏同色而隐形），
         /// 并按亮度切换文字配色。
         /// 带迟滞：颜色变化超过阈值才更新，主题亮暗切换带死区，避免闪烁。
+        /// 整体异常保护：屏显不可用（锁屏/息屏等）时静默跳过，不影响程序运行。
         /// </summary>
         private void SyncBackgroundWithTaskbar()
         {
-            Color c = SampleTaskbarColor();
-            if (c == Color.Empty)
+            try
             {
-                return;
-            }
-            if (_lastTextBg != Color.Empty)
-            {
-                int delta = Math.Abs(c.R - _lastTextBg.R) + Math.Abs(c.G - _lastTextBg.G) + Math.Abs(c.B - _lastTextBg.B);
-                if (delta < 24)
+                Color c = SampleTaskbarColor();
+                if (c == Color.Empty)
                 {
                     return;
                 }
-            }
-            _lastTextBg = c;
-            _stockControl.SetTextBackground(c);
+                if (_lastTextBg != Color.Empty)
+                {
+                    int delta = Math.Abs(c.R - _lastTextBg.R) + Math.Abs(c.G - _lastTextBg.G) + Math.Abs(c.B - _lastTextBg.B);
+                    if (delta < 24)
+                    {
+                        return;
+                    }
+                }
+                _lastTextBg = c;
+                _stockControl.SetTextBackground(c);
 
-            int lum = (c.R * 299 + c.G * 587 + c.B * 114) / 1000;
-            bool wantLight = lum > 140;
-            // 亮度死区：避免临界值附近反复翻转配色导致闪烁
-            if (wantLight != _lightMode && Math.Abs(lum - 140) < 15)
-            {
-                wantLight = _lightMode;
+                int lum = (c.R * 299 + c.G * 587 + c.B * 114) / 1000;
+                bool wantLight = lum > 140;
+                // 亮度死区：避免临界值附近反复翻转配色导致闪烁
+                if (wantLight != _lightMode && Math.Abs(lum - 140) < 15)
+                {
+                    wantLight = _lightMode;
+                }
+                if (wantLight != _lightMode)
+                {
+                    _lightMode = wantLight;
+                    _stockControl.SetTextTheme(wantLight);
+                }
             }
-            if (wantLight != _lightMode)
+            catch (Exception ex)
             {
-                _lightMode = wantLight;
-                _stockControl.SetTextTheme(wantLight);
+                if (_errLogCount < 3)
+                {
+                    _errLogCount++;
+                    Util.Log("同步任务栏背景异常（已忽略）", ex);
+                }
             }
         }
 
@@ -291,21 +327,34 @@ namespace StockWatcher
             int r = 0;
             int g = 0;
             int b = 0;
+            int n = 0;
             foreach (Point p in pts)
             {
-                using (Bitmap bmp = new Bitmap(1, 1))
+                try
                 {
-                    using (Graphics gr = Graphics.FromImage(bmp))
+                    using (Bitmap bmp = new Bitmap(1, 1))
                     {
-                        gr.CopyFromScreen(p.X, p.Y, 0, 0, new Size(1, 1));
+                        using (Graphics gr = Graphics.FromImage(bmp))
+                        {
+                            gr.CopyFromScreen(p.X, p.Y, 0, 0, new Size(1, 1));
+                        }
+                        Color c = bmp.GetPixel(0, 0);
+                        r += c.R;
+                        g += c.G;
+                        b += c.B;
+                        n++;
                     }
-                    Color c = bmp.GetPixel(0, 0);
-                    r += c.R;
-                    g += c.G;
-                    b += c.B;
+                }
+                catch
+                {
+                    // 锁屏/息屏/休眠唤醒时屏幕 DC 可能不可用（句柄无效），跳过该采样点
                 }
             }
-            return Color.FromArgb(r / pts.Count, g / pts.Count, b / pts.Count);
+            if (n == 0)
+            {
+                return Color.Empty;
+            }
+            return Color.FromArgb(r / n, g / n, b / n);
         }
 
         /// <summary>

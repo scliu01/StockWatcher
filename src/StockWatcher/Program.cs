@@ -59,6 +59,12 @@ namespace StockWatcher
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
+            // 全局异常兜底：UI 线程未处理异常记录日志后忽略（不弹 .NET 崩溃框、不退出）；
+            // 非 UI 线程未处理异常也记录日志便于排查。
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += new System.Threading.ThreadExceptionEventHandler(Application_ThreadException);
+            AppDomain.CurrentDomain.UnhandledException += new UnhandledExceptionEventHandler(CurrentDomain_UnhandledException);
+
             _floatForm = new frmFloat();
             _floatForm.StockControl.StockUpdated += new Action<StockModel>(StockControl_StockUpdated);
             _trayIcon = CreateTrayIcon();
@@ -74,6 +80,30 @@ namespace StockWatcher
 
             Application.ApplicationExit += new EventHandler(Application_ApplicationExit);
             Application.Run();
+        }
+
+        /// <summary>
+        /// UI 线程未处理异常：记录日志后忽略，避免弹出 .NET 异常对话框/进程退出。
+        /// </summary>
+        private static void Application_ThreadException(object sender, System.Threading.ThreadExceptionEventArgs e)
+        {
+            try
+            {
+                Util.Log("UI未处理异常（已忽略）", e.Exception);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 非 UI 线程未处理异常：仅记录日志。
+        /// </summary>
+        private static void CurrentDomain_UnhandledException(object sender, UnhandledExceptionEventArgs e)
+        {
+            try
+            {
+                Util.Log("非UI线程未处理异常", e.ExceptionObject as Exception);
+            }
+            catch { }
         }
 
         /// <summary>
